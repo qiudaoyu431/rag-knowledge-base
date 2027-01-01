@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>企业私有知识库 · RAG 智能问答</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f4f6f9;color:#1f2937}
+  header{background:#12325b;color:#fff;padding:16px 28px;display:flex;justify-content:space-between;align-items:center}
+  header h1{font-size:19px;margin:0} header .meta{font-size:13px;opacity:.85}
+  main{display:grid;grid-template-columns:320px 1fr;gap:18px;padding:20px 28px;max-width:1280px;margin:0 auto}
+  .card{background:#fff;border:1px solid #e3e8ef;border-radius:10px;padding:18px;margin-bottom:18px}
+  .card h2{font-size:15px;margin:0 0 12px;color:#12325b}
+  button{background:#1d5fd1;color:#fff;border:0;border-radius:6px;padding:8px 16px;cursor:pointer;font-size:14px}
+  button:disabled{opacity:.5;cursor:not-allowed} button.ghost{background:#eef2f8;color:#12325b;padding:4px 10px;font-size:12px}
+  input[type=text]{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px}
+  .doc{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #eef2f8;font-size:13px}
+  .doc small{color:#64748b;display:block}
+  .answer{line-height:1.8;font-size:15px;white-space:pre-wrap}
+  .cite{border-left:3px solid #1d5fd1;background:#f8fafc;padding:10px 14px;margin:10px 0;font-size:13px;line-height:1.7}
+  .cite b{color:#12325b} .scores{color:#64748b;font-size:12px;margin-top:6px;font-family:ui-monospace,monospace}
+  table{width:100%;border-collapse:collapse;font-size:12px;font-family:ui-monospace,monospace}
+  th,td{border-bottom:1px solid #eef2f8;padding:6px 4px;text-align:right} th:first-child,td:first-child{text-align:left}
+  .row{display:flex;gap:10px} .row input{flex:1} .hint{color:#64748b;font-size:12px;line-height:1.6}
+  label{font-size:13px;color:#475569}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>企业私有知识库 · RAG 智能问答</h1>
+    <div class="meta">文档 {{ health.documents }} 篇 · 分块 {{ health.chunks }} 个 · 生成模式 {{ health.llm_mode === 'llm' ? '大模型' : '离线抽取式' }}</div>
+  </header>
+  <main>
+    <section>
+      <div class="card">
+        <h2>上传文档</h2>
+        <input type="file" accept=".txt,.md,.pdf" @change="onFile">
+        <p class="hint">支持 txt / md / pdf。上传后自动解析、分块并建立混合索引。</p>
+        <label>分块大小 {{ chunkSize }} · 重叠 {{ overlap }}</label>
+        <input type="range" min="200" max="1000" step="50" v-model.number="chunkSize" style="width:100%">
+        <input type="range" min="0" max="200" step="10" v-model.number="overlap" style="width:100%">
+        <button :disabled="!file || busy" @click="upload">{{ busy ? '处理中…' : '上传并建索引' }}</button>
+        <p class="hint" v-if="msg">{{ msg }}</p>
+      </div>
+      <div class="card">
+        <h2>知识库文档</h2>
+        <div v-if="!docs.length" class="hint">暂无文档，请先上传（仓库 data/sample_docs 有 3 篇示例）。</div>
+        <div class="doc" v-for="d in docs" :key="d.id">
+          <div>{{ d.name }}<small>{{ d.chunk_count }} 个分块 · {{ (d.size_bytes/1024).toFixed(1) }} KB</small></div>
+          <button class="ghost" @click="remove(d.id)">删除</button>
+        </div>
+      </div>
+    </section>
+    <section>
+      <div class="card">
+        <h2>智能问答</h2>
+        <div class="row">
+          <input type="text" v-model="question" placeholder="例如：工龄满十年年假有多少天？" @keyup.enter="ask">
+          <button :disabled="busy || !question" @click="ask">提问</button>
+        </div>
+        <p class="hint">向量权重 alpha={{ alpha }}（其余为 BM25 关键词权重）</p>
+        <input type="range" min="0" max="1" step="0.1" v-model.number="alpha" style="width:220px">
+        <div v-if="result" style="margin-top:14px">
+          <div class="answer">{{ result.answer }}</div>
+          <div class="cite" v-for="c in result.citations" :key="c.rank">
+            <b>[{{ c.rank }}]《{{ c.doc_name }}》</b> 第 {{ c.chunk_seq + 1 }} 块
+            <div>{{ c.text }}</div>
+            <div class="scores">向量 {{ c.vector_score }} · BM25 {{ c.bm25_score }} · 融合 {{ c.fusion_score }} · 重排 {{ c.rerank_score }}</div>
+          </div>
+        </div>
+      </div>
+      <div class="card" v-if="result">
+        <h2>检索调试面板</h2>
+        <table>
+          <tr><th>片段</th><th>向量</th><th>BM25</th><th>融合</th><th>覆盖率</th><th>重排</th></tr>
+          <tr v-for="c in result.citations" :key="c.rank">
+            <td>[{{ c.rank }}] {{ c.doc_name }} #{{ c.chunk_seq + 1 }}</td>
+            <td>{{ c.vector_score }}</td><td>{{ c.bm25_score }}</td><td>{{ c.fusion_score }}</td>
+            <td>{{ c.features.coverage }}</td><td>{{ c.rerank_score }}</td>
+          </tr>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="/static/vendor/vue.global.prod.js"></script>
+<script>
+const { createApp, ref, onMounted } = Vue;
+createApp({
+  setup() {
+    const health = ref({ documents: 0, chunks: 0, llm_mode: 'extractive' });
+    const docs = ref([]), file = ref(null), busy = ref(false), msg = ref('');
+    const question = ref(''), result = ref(null);
+    const chunkSize = ref(500), overlap = ref(80), alpha = ref(0.6);
+    async function refresh() {
+      health.value = await (await fetch('/api/health')).json();
+      docs.value = await (await fetch('/api/documents')).json();
+    }
+    function onFile(e) { file.value = e.target.files[0]; }
+    async function upload() {
+      busy.value = true; msg.value = '';
+      const fd = new FormData(); fd.append('file', file.value);
+      const r = await fetch(`/api/documents?chunk_size=${chunkSize.value}&overlap=${overlap.value}`, { method: 'POST', body: fd });
+      const data = await r.json();
+      msg.value = r.ok ? `已入库：《${data.name}》共 ${data.chunk_count} 个分块` : (data.detail || '上传失败');
+      busy.value = false; await refresh();
+    }
+    async function remove(id) { await fetch(`/api/documents/${id}`, { method: 'DELETE' }); await refresh(); }
+    async function ask() {
+      busy.value = true;
+      const r = await fetch('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: question.value, top_k: 5, alpha: alpha.value }) });
+      result.value = await r.json(); busy.value = false;
+    }
+    onMounted(refresh);
+    return { health, docs, file, busy, msg, question, result, chunkSize, overlap, alpha, onFile, upload, remove, ask };
+  }
+}).mount('#app');
+</script>
+</body>
+</html>
