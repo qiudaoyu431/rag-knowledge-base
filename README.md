@@ -102,9 +102,6 @@ static/         Vue 3 单页界面（vendor 为本地 Vue 运行时）
 data/           示例文档与评测问题集
 scripts/        离线评测脚本
 tests/          pytest 测试
-docs/           评测报告、面试讲解
 ```
 
-## 面试问答要点
 
-见 [docs/面试讲解.md](docs/面试讲解.md)：3 分钟讲稿 + 高频追问（混合检索、chunk 选择、幻觉治理、评测方法、规模扩展）。
